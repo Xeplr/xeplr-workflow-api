@@ -64,6 +64,32 @@ test('every route names a group its catalog declares; menus too', function() {
   });
 });
 
+test('every label is a migrations-auth apis row of the same group', function() {
+  // name → group, from every `('Name', 'group'` tuple the apis inserts list.
+  var fs = require('node:fs');
+  var path = require('node:path');
+  var dir = path.join(__dirname, '..', 'migrations-auth');
+  var rows = {};
+  fs.readdirSync(dir).filter(function(f) { return /\.sql$/.test(f); }).forEach(function(f) {
+    var sql = fs.readFileSync(path.join(dir, f), 'utf8');
+    sql.split(/INSERT INTO /).filter(function(part) { return /^"apis"/.test(part); }).forEach(function(part) {
+      var re = /\(\s*'([^']+)'\s*,\s*'([a-z:]+)'/g, m;
+      while ((m = re.exec(part))) rows[m[1]] = m[2];
+    });
+  });
+  assert.ok(rows['Take task'] === 'workflows:run', 'the migrations were read');
+  var labelled = 0;
+  [catalog, catalog.flows].forEach(function(cat) {
+    cat.routes.forEach(function(r) {
+      if (!('label' in r)) return;
+      labelled++;
+      assert.ok(rows[r.label], r.method + ' ' + r.path + ': no apis row named ' + JSON.stringify(r.label));
+      assert.equal(rows[r.label], r.group, r.method + ' ' + r.path + ': ' + r.label + ' is ' + rows[r.label]);
+    });
+  });
+  assert.ok(labelled > 0);
+});
+
 test('the package exports it beside registerWorkflow', function() {
   assert.equal(api.catalog, catalog);
   assert.equal(api.catalog.flows, catalog.flows);

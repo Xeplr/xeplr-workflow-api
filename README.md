@@ -450,6 +450,12 @@ this itself (`registerWorkflow({ port })`), except with `auth: false`.
 | `workflows:admin` | `POST /runs/:runId/cancel`, `/runs/:runId/retry`, `/tasks/:id/reassign`, `/companies/save`, `/companies/delete`, `/workspaces/save`, `/workspaces/delete`, `/email-templates/save`, `/email-templates/delete` |
 | public | `POST /public/resume/:key` — the resume link; its key is the secret |
 
+Each route that a `migrations-auth/` row guards today names that row as its
+`label` (`'Take task'`, `'Start flow run'`…, same group), so auth (1.11) gives
+its path row that row's role grants rather than the whole group's: a host's
+per-label grants carry over — a Viewer keeps the inbox but does not get Start
+run. A route with no label row gets the group's holders.
+
 The `/email-templates` routes are served only when `@xeplr/email`'s template
 store is ready. Menus: the eight rows below (`Home`, `Dashboards`, `Jobs`,
 `Actions`, `Select Workspace`, `Select Company` in `workflows:view`;
