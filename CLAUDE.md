@@ -10,6 +10,7 @@ catalog (`migrations-auth/`) and standalone wiring, nothing else.
 - `lib/router.js` — `buildWorkflowRouter(config)`: `/`, `/me`, `/actions`, `/companies` (ungated, Company is not multi-tenant), `/workspaces`, `/workflows` (generic CRUD + `by-key/:key`, `by-trigger`, `:id/runs`, `:id/trigger`, `:id/run`, `save` guarded by `refuseScreensEdit()`), `/runs/:runId` (+ `cancel`, `retry` via `adminRoute`), `/triggers`, step sample output (`:id/steps/:stepKey/last-output`, `steps/preview`, `steps/try`), email templates (from `@xeplr/email` when ready), `POST /public/resume/:key`
 - `lib/flowsRouter.js` — `buildFlowsRouter(config)`: `/flows` list/create/get/put/publish, `/:key/runs`, `/runs/:runId`, `/runs/:runId/submit`, `/waiting`; `requireApi(name)` when `config.access`; `API_NAMES`; `handle()` maps engine errors to status
 - `lib/tasksRouter.js` — `buildTasksRouter(config)`: `/tasks/mine`, `/:id/claim|release|answer|reassign`; `API_NAMES`
+- `lib/catalog.js` — every route `router.js` serves (flows/tasks/email-templates included) with its group (`workflows:view|create|run|admin`, resume public) + menus; `catalog.flows` = `flowsRouter` alone. Exported as `catalog`; hosts mount `{ router, catalog }` with base-apis `createApp` (3.3) and it is registered with their auth; `registerWorkflow({port})` does it unless `auth === false`
 - `orchestration/standalone.js` — the standalone boot: env check, `registerApplication`, migrations, `xeplr_configs`, email templates, auth, `jobs.init({migrate:true, onFinish: engine.jobFinished})` with `engine.jobActions` registered, `registerWorkflow({startJob, keepSchedule: jobs.keepSchedule, mountPath:'/'})`, `jobs.startScheduler()`
 - `bin/www` — requires `orchestration/standalone`
 - `env.required.js` — STANDALONE env list (spreads auth, email, actions, jobs lists + `DB_API`, `WORKFLOW_PORT`, `AUTH_SUPER_ADMIN_PASSWORD`); embedded hosts use `embedRequiredEnv` instead
@@ -21,6 +22,7 @@ catalog (`migrations-auth/`) and standalone wiring, nothing else.
 - Save of a scheduled workflow → generic CRUD → engine's `models/Workflow.js` hook → `keepSchedule` (the host's `@xeplr/jobs`).
 
 ## To change X, edit Y
+- New route → router + its line in `lib/catalog.js` (`test/catalog.test.cjs` fails otherwise); a flows route goes in `flowsRoutes` there (prefixed for the main router)
 - A new workflow/run route → `lib/router.js` + a `migrations-auth/00NN_*.sql` row (group + role mappings) in the same change
 - A new flows route → `lib/flowsRouter.js` (+ `API_NAMES` entry) + `migrations-auth/`
 - A new tasks route → `lib/tasksRouter.js` (+ `API_NAMES`) + `migrations-auth/`
@@ -41,4 +43,4 @@ catalog (`migrations-auth/`) and standalone wiring, nothing else.
 ## Test
 - `npm install && npm test` (`node test/run.mjs`, each `*.test.mjs` in its own process).
 - Real-Postgres suites (`flows`, `triggersRoutes`, `tasksRoutes`, `runProgress`, `stepPreview`, `authMigrations`) need `WORKFLOW_TEST_PG='{"host":"localhost","port":5432,"user":"vikasbhandari","password":""}'`; skipped otherwise.
-- `authMigrations.test.mjs` fails when a route row has no role besides Super Admin; `flowsAccess.test.mjs` covers `access: true`; `requires.test.mjs` checks relative requires. Per-suite detail: see README → Tests.
+- `authMigrations.test.mjs` fails when a route row has no role besides Super Admin; `flowsAccess.test.mjs` covers `access: true`; `requires.test.mjs` checks relative requires; `catalog.test.cjs` (no DB) checks catalog == real routers via devDep `@xeplr/auth` `catalogCheck`. Per-suite detail: see README → Tests.

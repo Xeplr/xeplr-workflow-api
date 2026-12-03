@@ -184,6 +184,7 @@ api/
 │  ├─ router.js             buildWorkflowRouter(config) — all HTTP routes
 │  ├─ flowsRouter.js        the /flows routes
 │  ├─ tasksRouter.js        the /tasks routes: the inbox, claim, answer, reassign
+│  ├─ catalog.js            every route the routers serve, by group (exported as `catalog`)
 ├─ migrations-auth/         rows for the AUTH database (roles, menus, apis)
 └─ test/                    run.mjs + *.test.mjs
 ```
@@ -198,6 +199,7 @@ The engine (runner, flows facade, action catalog, models, workflow's own migrati
 |---|---|
 | `registerWorkflow(config)` | The engine's `startEngine(config)` (connect, create the DB if missing, migrate, register actions), then build the router. Returns `{ router }` (no `app`, no `port`), `{ router, app }` (with `config.app`, mounted at `mountPath`, default `/workflow`), or `{ router, app, server }` (with `config.port`, via `@xeplr/base-apis` `createApp`). `config.db` is always required. Throws if no application id is registered |
 | `resumeByKey(key, output?, opts?)` | The engine's, passed through. Server-side, in-process resume of a run parked on a `wait` step. `opts.status: 'failed'` resolves the step as failed. Throws `err.code` `RESUME_KEY_INVALID` (used/unknown — normal for host routes) or `RESUME_KEY_NOT_READY` (step still running; nothing consumed, retry). Requires `registerWorkflow()` to have run in the process |
+| `catalog` | Every route `router` serves, by group (`lib/catalog.js`); `catalog.flows` is what `flowsRouter` serves on its own mount. Mount each router with its catalog (`@xeplr/base-apis` 3.3) and every route is registered with your app's auth — see [Every route is registered](#every-route-is-registered) |
 | `embedRequiredEnv` | `['DB_WORKFLOW']` — spread into a host's `env.required.js` |
 | `callbackRequiredEnv` | `['WORKFLOW_PUBLIC_URL']` — only for hosts using steps that call out |
 
@@ -416,6 +418,45 @@ Rights come from `migrations-auth/0004_flows_access.sql`: submitting is a
 **run** right, not a view right, because it moves the run on and everything
 after it follows.
 
+## Every route is registered
+
+Your app's auth refuses only the routes it has `apis` rows for, and only the
+app knows where it mounts this package, so the package carries its routes
+instead of path rows: `catalog` (`lib/catalog.js`), every route by group.
+Mount each router with its catalog through `@xeplr/base-apis` 3.3 and each
+route is registered with the app's auth (`@xeplr/auth` 1.9) under the app's
+prefix:
+
+```js
+var wf = require('@xeplr/workflow-api');
+var { router, flowsRouter } = await wf.registerWorkflow({ db, mtMembershipGate });
+createApp(port, 'my-app', { routes: {
+  '/workflow': { router: router, catalog: wf.catalog },
+  '/flows':    { router: flowsRouter, catalog: wf.catalog.flows }   // only if you mount it twice
+} });
+```
+
+`catalog` is the main `router`, its `/flows` and `/tasks` routes included;
+`catalog.flows` is `flowsRouter` alone (paths relative to its own mount). A new
+row is mapped to Super Admin only: **the app grants these groups to its roles**
+(its own `migrations-auth/`, or the Access Matrix). The standalone server does
+this itself (`registerWorkflow({ port })`), except with `auth: false`.
+
+| Group | Routes |
+|---|---|
+| `workflows:view` | `GET /`, `/me`, `/actions`, `/companies`, `/companies/:id`, `/workspaces`, `/workspaces/:id`, `/workflows`, `/workflows/:id`, `/workflows/by-key/:key`, `/workflows/by-trigger`, `/workflows/:id/trigger`, `/workflows/:id/runs`, `/runs/:runId`, `/triggers`, `/tasks/mine`, `/email-templates`, `/email-templates/:name`; flows `GET /flows`, `/flows/:key`, `/flows/:key/runs`, `/flows/runs/:runId`, `/flows/waiting` |
+| `workflows:create` | `POST /workflows/save`, `/workflows/delete`, `/workflows/:id/steps/preview`, `/workflows/:id/steps/try`, `/email-templates/:name/preview`; `GET /workflows/:id/steps/:stepKey/last-output`; flows `POST /flows`, `PUT /flows/:key`, `POST /flows/:key/publish` |
+| `workflows:run` | `POST /workflows/:id/run`, `/tasks/:id/claim`, `/tasks/:id/release`, `/tasks/:id/answer`; flows `POST /flows/:key/runs`, `/flows/runs/:runId/submit` |
+| `workflows:admin` | `POST /runs/:runId/cancel`, `/runs/:runId/retry`, `/tasks/:id/reassign`, `/companies/save`, `/companies/delete`, `/workspaces/save`, `/workspaces/delete`, `/email-templates/save`, `/email-templates/delete` |
+| public | `POST /public/resume/:key` — the resume link; its key is the secret |
+
+The `/email-templates` routes are served only when `@xeplr/email`'s template
+store is ready. Menus: the eight rows below (`Home`, `Dashboards`, `Jobs`,
+`Actions`, `Select Workspace`, `Select Company` in `workflows:view`;
+`Configuration`, `Access Control` in `configuration:view` /
+`configuration:access:view`). `test/catalog.test.cjs` lists the real routers
+and fails when the catalog differs.
+
 ## Auth catalog (`migrations-auth/`)
 
 Not run by this package. A host points `XEPLR_AUTH_MIGRATIONS` at this folder, and `@xeplr/auth` applies it (`xeplr-auth-server` boot or `xeplr-auth-migrate up`) after auth's own migrations.
@@ -483,6 +524,7 @@ Plain scripts, no framework; each prints `ok`/`FAIL` lines and exits non-zero on
 | `tasksRoutes.test.mjs` | On a real Postgres, over HTTP: an approval saved and started; each person's `/tasks/mine` (not the requester's, not another company's); claim and the refusal to another; a reject needing a reason; a task for another role refused; the run showing who answered, the deciding step's actor and its paths; reassign and cancel needing reasons; retry refused for a case not interrupted; another company unable to cancel; the per-route permission check |
 | `authMigrations.test.mjs` | `@xeplr/auth`'s migrations then `migrations-auth/` applied to a scratch Postgres, as the auth server applies them: every workflow route row reaches a role besides Super Admin; the inbox for every role; the admin actions for the admins only, in `workflows:admin`; running every file again adds nothing |
 | `requires.test.mjs` | Every relative `require` in this package points at a file (Node only notices a missing one when the line runs) |
+| `catalog.test.cjs` | No database: `lib/catalog.js` equals the routes the real routers serve (listed with `@xeplr/auth`'s `catalogCheck`), `catalog.flows` equals `flowsRouter`, every group declared, exported from `index.js` |
 | `flowsAccess.test.mjs` | With `access: true`, each flows route refuses a caller lacking its permission, and refuses outright with no `req.access`; off by default |
 
 Not covered by tests: the workflow builder's own save/run routes beyond what the suites above drive, `job-run`.
