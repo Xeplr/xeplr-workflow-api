@@ -2,6 +2,7 @@ var createApp = require('@xeplr/base-apis/express');
 var engine = require('@xeplr/workflow-engine');
 var buildWorkflowRouter = require('./lib/router');
 var buildFlowsRouter = require('./lib/flowsRouter');
+var catalog = require('./lib/catalog');
 
 /**
  * Register workflow into a host app, or stand up its own.
@@ -109,7 +110,10 @@ async function registerWorkflow(config) {
 
   var mountPath = config.mountPath || '/workflow';
   var routes = {};
-  routes[mountPath] = router;
+  // With its catalog, so each route is registered with the auth service
+  // (@xeplr/base-apis 3.3, lib/catalog.js). Not when the server is public on
+  // purpose: there is no auth to tell.
+  routes[mountPath] = config.auth === false ? router : { router: router, catalog: catalog };
 
   var built = createApp(config.port, config.appName || 'xeplr_workflow_api', {
     // Passed through, NOT defaulted here: undefined means createApp's own
@@ -129,6 +133,10 @@ async function registerWorkflow(config) {
 // env.required.js (DB_WORKFLOW; WORKFLOW_PUBLIC_URL for job-run steps).
 module.exports = {
   registerWorkflow: registerWorkflow,
+  // What `router` serves, by group (`catalog.flows`: what `flowsRouter`
+  // serves): mount each router with its catalog and @xeplr/base-apis
+  // registers every route with the app's auth (lib/catalog.js).
+  catalog: catalog,
   resumeByKey: engine.resumeByKey,
   embedRequiredEnv: engine.embedRequiredEnv,
   callbackRequiredEnv: engine.callbackRequiredEnv

@@ -8,9 +8,17 @@
 //
 // Needs WORKFLOW_TEST_PG = '{"host":"localhost","port":5432,"user":"…","password":"…"}'.
 import { createRequire } from 'node:module'
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, writeFileSync, existsSync, mkdtempSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 const require = createRequire(import.meta.url)
+
+// A DATA ROOT of its own, as test/run.mjs gives every suite: the step reads a
+// tenant's real folder under XEPLR_DATA_DIR, and run alone (the pre-commit
+// gate re-runs a failing file by itself) nothing else sets one.
+if (!process.env.XEPLR_DATA_DIR) {
+  process.env.XEPLR_DATA_DIR = realpathSync(mkdtempSync(path.join(tmpdir(), 'xeplr-wfapi-data-')))
+}
 
 const PG = process.env.WORKFLOW_TEST_PG ? JSON.parse(process.env.WORKFLOW_TEST_PG) : null
 if (!PG) {
