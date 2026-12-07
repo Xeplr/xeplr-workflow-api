@@ -85,6 +85,22 @@ try {
   const m = missing.body.dataArray[0]
   check('an incomplete step says what is missing', m.status === 'failed' && /path/.test(m.error.message), m)
 
+  // A SAVED CONNECTION, as a step stores it: the preview reads through it
+  // the way a run would (the host's resolveConnection — here this test's
+  // own database), and the input echoed back keeps the id, never the login.
+  engine.runner.setConnectionResolver(async (id) => (id === 'saved-pg' ? { dbType: 'postgres', connection: Object.assign({}, PG, { database: WF_DB }) } : null))
+  const fetchValues = { connectionInfoId: 'saved-pg', mode: 'table', table: 'workflows', streaming_mode: false }
+  const viaSaved = await call(base + '/workflows/' + wfId + '/steps/preview', 'POST', { actionName: 'db-fetch', stepKey: 'read', values: fetchValues })
+  const v = viaSaved.body.dataArray[0]
+  check('a saved connection: the sample reads through it', v.status === 'success' && v.rows.length >= 1 && v.rows.some((row) => row.name === 'Bank file'), v)
+  check('...and the input echoed back names the connection, never its login', v.input && v.input.connectionInfoId === 'saved-pg' && v.input.connection === undefined, v && v.input)
+  const tried = await call(base + '/workflows/' + wfId + '/steps/try', 'POST', { actionName: 'db-fetch', stepKey: 'read', values: fetchValues })
+  const t = tried.body.dataArray[0]
+  check('Try reads through it too, echoing no login', t.status === 'success' && t.input.connection === undefined, t)
+  const gone = await call(base + '/workflows/' + wfId + '/steps/preview', 'POST', { actionName: 'db-fetch', stepKey: 'read', values: Object.assign({}, fetchValues, { connectionInfoId: 'deleted-one' }) })
+  check('a connection that no longer resolves: refused in words', gone.status === 400 && /deleted-one|connection/i.test(gone.body.message), gone.body)
+  engine.runner.setConnectionResolver(null)
+
   const none = await call(base + '/workflows/' + wfId + '/steps/preview', 'POST', { values: {} })
   check('no action named is refused', none.status === 400)
   server.close()
