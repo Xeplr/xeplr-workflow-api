@@ -198,6 +198,7 @@ The engine (runner, flows facade, action catalog, models, workflow's own migrati
 | Export | Purpose |
 |---|---|
 | `registerWorkflow(config)` | The engine's `startEngine(config)` (connect, create the DB if missing, migrate, register actions), then build the router. Returns `{ router }` (no `app`, no `port`), `{ router, app }` (with `config.app`, mounted at `mountPath`, default `/workflow`), or `{ router, app, server }` (with `config.port`, via `@xeplr/base-apis` `createApp`). `config.db` is always required. Throws if no application id is registered |
+| `runsList({ workflowKey, list, again?, timeZone?, row? })` | A workflow's runs **on a screen**: two functions an app registers with `@xeplr/actions` and names on a `@xeplr/ui-factory` list. `list` (event `listRows`): the runs, newest first, at most 500 — chips by result (`all`, `success`, `failed`, `running`), the search box over what started each run, the date range in `timeZone`, one row for a press (`query.row`); each row `{ id, startedAt, startedText, status, statusText, tone, error, finishedAt }` plus what `row(run)` adds (`run.triggerData`, `run.params`, `run.steps` = `{ stepKey: { status, output, error } }`). `again` (event `button`): **Send again** — the engine's `runHookAgain`, a new run with the same body, the address asked afresh. Runs are read in the caller's tenant |
 | `resumeByKey(key, output?, opts?)` | The engine's, passed through. Server-side, in-process resume of a run parked on a `wait` step. `opts.status: 'failed'` resolves the step as failed. Throws `err.code` `RESUME_KEY_INVALID` (used/unknown — normal for host routes) or `RESUME_KEY_NOT_READY` (step still running; nothing consumed, retry). Requires `registerWorkflow()` to have run in the process |
 | `catalog` | Every route `router` serves, by group (`lib/catalog.js`); `catalog.flows` is what `flowsRouter` serves on its own mount. Mount each router with its catalog (`@xeplr/base-apis` 3.3) and every route is registered with your app's auth — see [Every route is registered](#every-route-is-registered) |
 | `embedRequiredEnv` | `['DB_WORKFLOW']` — spread into a host's `env.required.js` |
@@ -240,6 +241,7 @@ Paths are relative to the mount (`/` standalone, `/workflow` in xeplr-bi).
 | POST | `/workflows/:id/steps/preview` | yes | **What the step would hand on, read, never run** (`@xeplr/actions` `previewAction`): `{ actionName, stepKey, values, params }`, interpolated as for try → `{ status, output, rows, error, input }`. `success`: the output and its first rows (up to 5); `example`: the action writes or sends, here is its example output, nothing ran; `failed`: says what is missing. A step naming a saved connection (`connectionInfoId`, `dbConnectionInfoId`…) reads through it as a run would (engine `runner.withConnections`, engine ≥ 5.0.2); the `input` echoed back keeps the id, never the login. `/steps/try` does the same. Group `workflows:create` (Super Admin, CompanyAdmin, Creator; `migrations-auth/0011`). No confirmation needed: there is nothing to confirm |
 | POST | `/workflows/:id/steps/try` | yes | **Runs the action for real** with `{ actionName, stepKey, values, params }`, interpolated against other steps' `sampleOutput`. Echoes the resolved `input` |
 | POST | `/public/resume/:key` | **no** | Resume a wait step; body `{ output?, status?, error? }`. The host must also exempt `<mount>/public/*` from its own auth |
+| POST | `/public/hooks/:hookId` | **no** | Another system posts JSON to an address and a run starts — a workflow's own `hook` trigger, or an address a host's source knows (the engine's `registerHookSource`). Answers **202** `{ received, runId }` at once; the secret, if any, in `X-Hook-Secret`. 404 nothing there, 403 off or wrong secret, 400 not an object, 409 not published / could not start |
 | GET | `/email-templates`, `/email-templates/:name` | yes | From `@xeplr/email` `templatesRouter`; mounted only if templates are initialised |
 | POST | `/email-templates/save`, `/email-templates/delete`, `/email-templates/:name/preview` | yes | " |
 
@@ -449,6 +451,7 @@ this itself (`registerWorkflow({ port })`), except with `auth: false`.
 | `workflows:run` | `POST /workflows/:id/run`, `/tasks/:id/claim`, `/tasks/:id/release`, `/tasks/:id/answer`; flows `POST /flows/:key/runs`, `/flows/runs/:runId/submit` |
 | `workflows:admin` | `POST /runs/:runId/cancel`, `/runs/:runId/retry`, `/tasks/:id/reassign`, `/companies/save`, `/companies/delete`, `/workspaces/save`, `/workspaces/delete`, `/email-templates/save`, `/email-templates/delete` |
 | public | `POST /public/resume/:key` — the resume link; its key is the secret |
+| public | `POST /public/hooks/:hookId` — another system posts; the id is the address (`Post to a workflow address`, migration 0012) |
 
 Each route that a `migrations-auth/` row guards today names that row as its
 `label` (`'Take task'`, `'Start flow run'`…, same group), so auth (1.11) gives
@@ -500,6 +503,7 @@ The package reads this folder from disk (`"xeplr": { "readsFromDisk": ["migratio
 | `/steps/preview` only ever calls an action's `preview`, never `execute` | A designer fills a step's output the moment its inputs are complete, with no confirmation. That is safe only if nothing a preview calls can write, send, move or delete; an action without a preview answers with its example |
 | `/steps/try` is real execution; the UI confirms first | Same `runAction` the engine uses — `email-delete` expunges, `db-push` writes |
 | `/public/resume/:key` is ungated | A resume link is followed from an email client or a job callback with no token |
+| `/public/hooks/:hookId` is ungated | Another system posting has no sign-in; the 144-bit id names the address, and a secret can be asked too. The host exempts `<mount>/public/*` from its own gate |
 | `resumeByKey` refuses (`RESUME_KEY_NOT_READY`) until the step is `waiting`; claim is an atomic conditional patch | The key exists before the action finishes (mail scanners pre-fetch links); resuming mid-action would route the run on while the action is still running |
 | `job-run`: HTTP 409 from the jobs API is a failure, not a retry | A chain must not continue past a movement that never ran |
 | Role matrix: Creator can run, Viewer cannot | A run has side effects (mail, files, database writes) |

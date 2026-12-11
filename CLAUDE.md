@@ -7,9 +7,10 @@ catalog (`migrations-auth/`) and standalone wiring, nothing else.
 
 ## Where things are
 - `index.js` — `registerWorkflow(config)`: `engine.startEngine(config)` → build routers → mount on `config.app`, or create an app (`config.port`), or return `{router, flowsRouter}` to mount yourself; re-exports `resumeByKey`, `embedRequiredEnv`, `callbackRequiredEnv`
-- `lib/router.js` — `buildWorkflowRouter(config)`: `/`, `/me`, `/actions`, `/companies` (ungated, Company is not multi-tenant), `/workspaces`, `/workflows` (generic CRUD + `by-key/:key`, `by-trigger`, `:id/runs`, `:id/trigger`, `:id/run`, `save` guarded by `refuseScreensEdit()`), `/runs/:runId` (+ `cancel`, `retry` via `adminRoute`), `/triggers`, step sample output (`:id/steps/:stepKey/last-output`, `steps/preview`, `steps/try`), email templates (from `@xeplr/email` when ready), `POST /public/resume/:key`
+- `lib/router.js` — `buildWorkflowRouter(config)`: `/`, `/me`, `/actions`, `/companies` (ungated, Company is not multi-tenant), `/workspaces`, `/workflows` (generic CRUD + `by-key/:key`, `by-trigger`, `:id/runs`, `:id/trigger`, `:id/run`, `save` guarded by `refuseScreensEdit()`), `/runs/:runId` (+ `cancel`, `retry` via `adminRoute`), `/triggers`, step sample output (`:id/steps/:stepKey/last-output`, `steps/preview`, `steps/try`), email templates (from `@xeplr/email` when ready), `POST /public/resume/:key`, `POST /public/hooks/:hookId` (→ engine `receiveHook`, 202)
 - `lib/flowsRouter.js` — `buildFlowsRouter(config)`: `/flows` list/create/get/put/publish, `/:key/runs`, `/runs/:runId`, `/runs/:runId/submit`, `/waiting`; `requireApi(name)` when `config.access`; `API_NAMES`; `handle()` maps engine errors to status
 - `lib/tasksRouter.js` — `buildTasksRouter(config)`: `/tasks/mine`, `/:id/claim|release|answer|reassign`; `API_NAMES`
+- `lib/runsList.js` — `runsList({ workflowKey, list, again?, timeZone?, row? })`: a workflow's runs as a factory list's `listRows` function (chips, search over triggerData, range, `query.row`) + `again` button (engine `runHookAgain`)
 - `lib/catalog.js` — every route `router.js` serves (flows/tasks/email-templates included) with its group (`workflows:view|create|run|admin`, resume public) + menus; `catalog.flows` = `flowsRouter` alone. Exported as `catalog`; hosts mount `{ router, catalog }` with base-apis `createApp` (3.3) and it is registered with their auth; `registerWorkflow({port})` does it unless `auth === false`
 - `orchestration/standalone.js` — the standalone boot: env check, `registerApplication`, migrations, `xeplr_configs`, email templates, auth, `jobs.init({migrate:true, onFinish: engine.jobFinished})` with `engine.jobActions` registered, `registerWorkflow({startJob, keepSchedule: jobs.keepSchedule, mountPath:'/'})`, `jobs.startScheduler()`
 - `bin/www` — requires `orchestration/standalone`
@@ -38,7 +39,7 @@ catalog (`migrations-auth/`) and standalone wiring, nothing else.
 - `config.access: true` makes flows/tasks routes check `req.access.apis` by name and fail closed with no `req.access` (`requireApi`). API names in `API_NAMES` must match the `migrations-auth` rows exactly.
 - Schedules only work when `keepSchedule` is passed (see engine map); standalone passes `jobs.keepSchedule` and starts the scheduler itself.
 - Workflow's DB is its own (`xeplr_bi_workflow`); never shared between hosts. `registerApplication()` must have run before `registerWorkflow` (engine throws).
-- `POST /public/resume/:key` is the only public route (standalone `auth.publicPaths` lists `/public/`, `/events`).
+- `POST /public/resume/:key` and `POST /public/hooks/:hookId` are the only public routes (standalone `auth.publicPaths` lists `/public/`, `/events`).
 
 ## Test
 - `npm install && npm test` (`node test/run.mjs`, each `*.test.mjs` in its own process).
