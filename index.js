@@ -138,6 +138,8 @@ module.exports = {
   // registers every route with the app's auth (lib/catalog.js).
   catalog: catalog,
   resumeByKey: engine.resumeByKey,
+  // A workflow's runs as a screen's list, and "Send again" (lib/runsList.js).
+  runsList: require('./lib/runsList').runsList,
   embedRequiredEnv: engine.embedRequiredEnv,
   callbackRequiredEnv: engine.callbackRequiredEnv
 };

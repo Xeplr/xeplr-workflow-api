@@ -1,0 +1,128 @@
+// @flags: --preserve-symlinks
+//
+// A workflow's address over HTTP, on the real engine and a real Postgres:
+// POST /public/hooks/:hookId starts a run and answers 202 at once, refusals
+// by status; and runsList — a workflow's runs as a screen's rows (chips,
+// search, one row for a press) and "Send again" as a new run.
+//
+// Needs WORKFLOW_TEST_PG = '{"host":"localhost","port":5432,"user":"…","password":"…"}'.
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+
+const PG = process.env.WORKFLOW_TEST_PG ? JSON.parse(process.env.WORKFLOW_TEST_PG) : null
+if (!PG) {
+  console.log('  skipped — set WORKFLOW_TEST_PG to run against Postgres')
+  process.exit(0)
+}
+
+const express = require('express')
+const { registerApplication } = require('@xeplr/db')
+const actions = require('@xeplr/actions')
+const engine = require('@xeplr/workflow-engine')
+const buildWorkflowRouter = require('../lib/router')
+const { runsList } = require('../index.js')
+
+const results = []
+const check = (n, c, extra) => { results.push(c); console.log((c ? '  ok   ' : '  FAIL ') + n + (c || extra === undefined ? '' : ' — ' + JSON.stringify(extra).slice(0, 400))) }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function until(fn, ms = 8000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(40) }
+  return null
+}
+
+const WF_DB = 'xeplr_wf_hooks_routes_test_' + Date.now()
+registerApplication('xeplr-workflow-test')
+actions.register({
+  name: 'wf-hook-say',
+  inputSchema: [{ name: 'body', type: 'object' }],
+  execute: async (ctx) => {
+    if (ctx.input.body && ctx.input.body.fail) throw Object.assign(new Error('Slack said no'), { output: { sent: 0, failed: 1 } })
+    return { sent: 1, said: ctx.input.body && ctx.input.body.order }
+  }
+})
+await engine.startEngine({ db: { name: WF_DB, connection: PG, connectionName: 'workflow_hooks_routes_test' }, tenantTables: false })
+
+let server
+try {
+  const app = express()
+  app.use(express.json())
+  app.use('/workflow', buildWorkflowRouter({}))
+  server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)) })
+  const base = `http://127.0.0.1:${server.address().port}/workflow`
+  const post = async (path, body, headers) => {
+    const res = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(headers || {}) }, body: JSON.stringify(body) })
+    return { status: res.status, body: await res.json().catch(() => null) }
+  }
+
+  const kept = await engine.keepWorkflow({
+    key: 'say', name: 'Say', trigger: { kind: 'hook', secret: 'pw' },
+    steps: [{ stepKey: 'say', actionName: 'wf-hook-say', values: { body: '{trigger.body}' }, transitions: [{ condition: null, mode: 'single', target: 'end_success' }] }]
+  })
+  const hookId = kept.workflow.trigger.hookId
+  const Run = engine.db.model('WorkflowRun')
+  const settled = (id) => until(async () => { const r = await Run.query().findById(id); return r && (r.status === 'success' || r.status === 'failed') ? r : null })
+
+  console.log('POST /public/hooks/:hookId')
+  let r = await post('/public/hooks/' + hookId, { order: 42 }, { 'x-hook-secret': 'pw' })
+  check('answers 202 at once with the run it started', r.status === 202 && r.body.dataArray[0].received === true && Boolean(r.body.dataArray[0].runId), r)
+  const first = await settled(r.body.dataArray[0].runId)
+  check('the run does what the workflow says with what was posted', first && first.status === 'success', first && first.status)
+  r = await post('/public/hooks/' + hookId, { order: 1 })
+  check('no secret: 403, said', r.status === 403 && /X-Hook-Secret/.test(r.body.message), r)
+  r = await post('/public/hooks/' + 'Z'.repeat(24), { order: 1 })
+  check('nothing at the address: 404', r.status === 404, r)
+  r = await post('/public/hooks/' + hookId, [1], { 'x-hook-secret': 'pw' })
+  check('not a JSON object: 400', r.status === 400, r)
+  r = await post('/public/hooks/' + hookId, { fail: true, order: 7 }, { 'x-hook-secret': 'pw' })
+  const failedRun = await settled(r.body.dataArray[0].runId)
+  check('a run whose step fails still started (202) and is failed', r.status === 202 && failedRun.status === 'failed')
+
+  console.log('\nrunsList: the runs as a screen\'s rows')
+  const fns = runsList({ workflowKey: 'say', list: 'sayCalls', again: 'sayAgain', timeZone: 'Asia/Kolkata',
+    row: (run) => ({ order: run.triggerData.body.order, said: run.steps.say && run.steps.say.output ? run.steps.say.output.sent + ' sent' : '' }) })
+  check('two functions, named as asked, by event', fns.map((f) => f.name + ':' + f.event).join() === 'sayCalls:listRows,sayAgain:button')
+  let out = await fns[0].execute({ query: { q: '', filter: 'all', from: '', to: '' } })
+  check('every run, newest first, with the app\'s words', out.rows.map((x) => x.order).join() === '7,42' && out.rows[1].said === '1 sent', out.rows)
+  check('…status said and toned, times in the zone', out.rows[1].statusText === 'Done' && out.rows[1].tone === 'success' && out.rows[0].tone === 'danger' && /\d/.test(out.rows[1].startedText))
+  check('…the failure said', /Slack said no/.test(out.rows[0].error), out.rows[0])
+  check('counts for the chips', JSON.stringify(out.counts) === JSON.stringify({ all: 2, success: 1, failed: 1, running: 0 }), out.counts)
+  out = await fns[0].execute({ query: { filter: 'failed' } })
+  check('a chip narrows the rows', out.rows.length === 1 && out.rows[0].order === 7)
+  out = await fns[0].execute({ query: { q: '"order": 42' } })
+  check('the search looks in what was posted', out.rows.length === 1 && out.rows[0].order === 42, out.rows)
+  out = await fns[0].execute({ query: { row: first.id } })
+  check('asked for one row (a press), it gives that row', out.rows.length === 1 && out.rows[0].id === first.id)
+  const today = new Date().toISOString().slice(0, 10)
+  out = await fns[0].execute({ query: { from: '2001-01-01', to: '2001-01-02' } })
+  check('a date range outside the runs gives none', out.rows.length === 0)
+  out = await fns[0].execute({ query: { from: today } })
+  check('…and around today gives them', out.rows.length === 2)
+
+  const again = await fns[1].execute({ system: { id: first.id, reject: (m) => { throw new Error('rejected: ' + m) } } })
+  check('Send again starts a new run', again.message === 'Sent again' && again.runId && again.runId !== first.id)
+  await settled(again.runId)
+  out = await fns[0].execute({ query: {} })
+  check('…which is listed too', out.rows.length === 3 && out.rows[0].order === 42)
+  let rejected = null
+  await fns[1].execute({ system: { id: 'gone', reject: (m) => { rejected = m; throw new Error(m) } } }).catch(() => {})
+  check('…a run that is not there is refused in words', rejected === 'No such run', rejected)
+
+  const none = runsList({ workflowKey: 'nobody', list: 'x' })
+  out = await none[0].execute({ query: {} })
+  check('a workflow not kept yet lists nothing, and offers no Send again unless asked', out.rows.length === 0 && none.length === 1)
+  let threw = null
+  try { runsList({}) } catch (e) { threw = e }
+  check('runsList needs a workflow and a name', threw && /workflowKey, list/.test(threw.message))
+} catch (err) {
+  check('no error', false, err.stack || err.message)
+} finally {
+  if (server) server.close()
+  await engine.db.conn().destroy().catch(() => {})
+  const admin = require('knex')({ client: 'pg', connection: { ...PG, database: 'postgres' } })
+  await admin.raw(`DROP DATABASE IF EXISTS "${WF_DB}" WITH (FORCE)`).catch(() => {})
+  await admin.destroy()
+  const failed = results.filter((c) => !c).length
+  console.log(`\n${results.length - failed}/${results.length} passed`)
+  process.exit(failed ? 1 : 0)
+}
