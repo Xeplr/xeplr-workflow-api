@@ -38,7 +38,7 @@
     "url": "https://github.com/Xeplr/xeplr-workflow-api.git"
   },
   "dependencies": {
-    "@xeplr/workflow-engine": "^5.1.1",
+    "@xeplr/workflow-engine": "^5.2.0",
     "dotenv": "^17.4.2"
   },
   "peerDependencies": {

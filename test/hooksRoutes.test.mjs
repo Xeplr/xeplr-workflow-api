@@ -78,6 +78,7 @@ try {
   const failedRun = await settled(r.body.dataArray[0].runId)
   check('a run whose step fails still started (202) and is failed', r.status === 202 && failedRun.status === 'failed')
 
+
   console.log('\nrunsList: the runs as a screen\'s rows')
   const fns = runsList({ workflowKey: 'say', list: 'sayCalls', again: 'sayAgain', timeZone: 'Asia/Kolkata',
     row: (run) => ({ order: run.triggerData.body.order, said: run.steps.say && run.steps.say.output ? run.steps.say.output.sent + ' sent' : '' }) })
@@ -114,6 +115,19 @@ try {
   let threw = null
   try { runsList({}) } catch (e) { threw = e }
   check('runsList needs a workflow and a name', threw && /workflowKey, list/.test(threw.message))
+  console.log('\nan address with its own API key and secret (a host\'s source)')
+  const key = engine.hooks.newApiKey()
+  const secret = engine.hooks.newApiSecret()
+  const keyedId = 'k'.repeat(24)
+  const off = engine.registerHookSource(async (id) => id === keyedId ? { workflowKey: 'say', apiKey: key, secretHash: engine.hooks.hashSecret(secret) } : null)
+  r = await post('/public/hooks/' + keyedId, { order: 5 }, { 'x-api-key': key, 'x-api-secret': secret })
+  check('the key and secret in their headers: 202, a run started', r.status === 202 && Boolean(r.body.dataArray[0].runId), r)
+  await settled(r.body.dataArray[0].runId)
+  r = await post('/public/hooks/' + keyedId, { order: 5 }, { 'x-api-key': key, 'x-api-secret': 'nope' })
+  check('a wrong secret: 401, the headers named, not which was wrong', r.status === 401 && r.body.code === 'HOOK_UNAUTHORIZED' && /X-Api-Key and X-Api-Secret/.test(r.body.message), r)
+  r = await post('/public/hooks/' + keyedId, { order: 5 })
+  check('none at all: 401', r.status === 401, r)
+  off()
 } catch (err) {
   check('no error', false, err.stack || err.message)
 } finally {
