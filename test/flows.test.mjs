@@ -218,9 +218,11 @@ console.log('\ndesigning a flow')
   const published = await call('POST', '/flows/onboard/publish', {})
   check('publishing answers with the published flow', published.status === 200 && published.body.status === 'published')
 
+  const broken = await call('PUT', '/flows/onboard', { steps: [{ ...STEPS[0], transitions: [{ when: null, target: 'nowhere' }] }] })
+  check('a published flow refuses a change that could not be published', broken.status === 400 && broken.body.code === 'FLOW_INVALID' && /in use/.test(broken.body.message), broken.body)
+  check('...and is as it was', (await call('GET', '/flows/onboard')).body.steps.length === STEPS.length)
   const again = await call('PUT', '/flows/onboard', { steps: STEPS })
-  check('a published flow cannot be edited', again.status === 409 && again.body.code === 'FLOW_PUBLISHED')
-  check('...and the refusal says what to do instead', /new version/i.test(again.body.message))
+  check('a change that could be published is saved, and it stays published', again.status === 200 && again.body.status === 'published', again.body)
 
   const republish = await call('POST', '/flows/onboard/publish', {})
   check('publishing twice is not an error', republish.status === 200)
