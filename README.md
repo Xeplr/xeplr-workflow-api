@@ -208,11 +208,13 @@ The engine (runner, flows facade, action catalog, models, workflow's own migrati
 `applicationId`, `mountPath`, `port`, `appName` (default `xeplr_workflow_api`),
 `mtMembershipGate`, `authMiddleware`, `middleware`, `log`, `auth`, `migrations`,
 and everything `startEngine` takes — `startJob`, `keepSchedule` (`jobs.keepSchedule`:
-the engine's clock), `onTask`, `resolveConnection`, `lease`.
+the engine's clock), `onTask`, `resolveAssignees` (who a case step's rule names — owner, role at a plant, the record's team), `deliverNotice` (send one notice; every message is a row the sweep retries until sent — engine 5.3), `resolveConnection`, `lease`.
 Pass `db.mts` only when nothing else in the process has called `registerMTs()`
 (it is process-global).
 
 ### Routes (`lib/router.js`)
+
+**Cases and notices** (engine 5.3): `GET /cases/:id/tasks` — who a case waits for and who did what (names, due, decided by and when, history); `GET /cases/:id/notices` and `GET /notices?status=failed,nobody,held&caseId&event` — every message about it: sent, waiting to be tried again, held while mail is off, failed, nobody to send to (`List notices`); `POST /notices/:id/retry` — send it again now (`Send notice again`). Both `workflows:admin`, granted to Super Admin and CompanyAdmin by `migrations-auth/0013_notices_access.sql`.
 
 Paths are relative to the mount (`/` standalone, `/workflow` in xeplr-bi).
 "Gated" = `config.mtMembershipGate` (a no-op if not supplied).
