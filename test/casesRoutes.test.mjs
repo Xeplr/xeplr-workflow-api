@@ -28,7 +28,9 @@ await engine.startEngine({
   db: {
     name: WF_DB, connection: PG, connectionName: 'workflow_cases_routes_test',
     mts: { l1: { name: 'clientId', header: 'x-client-id' }, l2: { name: 'plantId', header: 'x-plant-id' } }
-  }
+  },
+  // Every message a row: the mail server is down, so each waits to be tried again.
+  deliverNotice: async () => { throw new Error('mail server down') }
 })
 
 const as = (id, roles, client, plant) => ({ 'x-test-user': id, 'x-test-roles': roles.join(','), 'x-client-id': client || 'a', 'x-plant-id': plant || 'pune' })
@@ -89,6 +91,23 @@ try {
   check('...404 for a record with none', (await call(base + '/cases/by-subject/complaint/zz', 'GET', null, A_ADMIN)).status === 404)
   check('GET /cases/:id', (await call(base + '/cases/' + startedA.body.case.id, 'GET', null, A_ADMIN)).body.subjectId === 'c1')
   check('...not another client\'s', (await call(base + '/cases/' + startedA.body.case.id, 'GET', null, B_ADMIN)).status === 404)
+  const caseTasks = await call(base + '/cases/' + startedA.body.case.id + '/tasks', 'GET', null, A_ADMIN)
+  check('GET /cases/:id/tasks: what it waits for, on its step', caseTasks.status === 200 && caseTasks.body.length === 1 &&
+    caseTasks.body[0].stepKey === 'd2' && caseTasks.body[0].status === 'open' && caseTasks.body[0].openedAt, caseTasks.body)
+  check('...not another client\'s', (await call(base + '/cases/' + startedA.body.case.id + '/tasks', 'GET', null, B_ADMIN)).status === 404)
+  await engine.notices.sweep()
+  const caseNotices = await call(base + '/cases/' + startedA.body.case.id + '/notices', 'GET', null, A_ADMIN)
+  check('GET /cases/:id/notices: its "assigned" notice, waiting to be tried again, and why', caseNotices.status === 200 &&
+    caseNotices.body.some((n) => n.event === 'assigned' && n.status === 'pending' && n.attempts === 1 && /down/.test(n.lastError)), caseNotices.body)
+  const failing = await call(base + '/notices?status=pending', 'GET', null, A_ADMIN)
+  check('GET /notices?status=pending: the tenant\'s own', failing.status === 200 && failing.body.length >= 1 &&
+    failing.body.every((n) => n.mt.mtId1 === 'a'), failing.body.map((n) => n.mt))
+  check('...another client sees only theirs', (await call(base + '/notices?status=pending', 'GET', null, B_ADMIN)).body.every((n) => n.mt.mtId1 === 'b'))
+  const retried = await call(base + '/notices/' + failing.body[0].id + '/retry', 'POST', {}, A_ADMIN)
+  check('POST /notices/:id/retry: tried again now, from the start', retried.status === 200 && retried.body.status === 'pending' && retried.body.attempts === 0, retried.body)
+  check('...a notice of another client is a 404', (await call(base + '/notices/' + failing.body[0].id + '/retry', 'POST', {}, B_ADMIN)).status === 404)
+  const ungated = await call(gated + '/' + startedA.body.case.id + '/notices', 'GET', null, A_ADMIN)
+  check('without "List notices", a case\'s notices are refused', ungated.status === 403, ungated.body)
   const bad = await call(base + '/cases', 'POST', { subjectType: 'complaint', flowKey: 'cms-8d' }, A_ADMIN)
   check('a case without its record is a 400', bad.status === 400 && bad.body.code === 'CASE_INVALID', bad.body)
 
