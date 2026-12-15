@@ -111,6 +111,20 @@ try {
   const bad = await call(base + '/cases', 'POST', { subjectType: 'complaint', flowKey: 'cms-8d' }, A_ADMIN)
   check('a case without its record is a 400', bad.status === 400 && bad.body.code === 'CASE_INVALID', bad.body)
 
+  console.log('\nwithdraw: its owner takes it back')
+  const OWNER = as('u_owner', ['Creator'])
+  const OTHER = as('u_other', ['Creator'])
+  const mine = await call(base + '/cases', 'POST', { subjectType: 'complaint', subjectId: 'w1', flowKey: 'cms-8d' }, OWNER)
+  const cid = mine.body.case.id
+  check('someone else may not (403)', (await call(base + '/cases/' + cid + '/withdraw', 'POST', { reason: 'x' }, OTHER)).status === 403)
+  check('...not without a reason (400)', (await call(base + '/cases/' + cid + '/withdraw', 'POST', {}, OWNER)).body.code === 'REASON_REQUIRED')
+  const back = await call(base + '/cases/' + cid + '/withdraw', 'POST', { reason: 'Replaced by a newer version' }, OWNER)
+  check('POST /cases/:id/withdraw by its owner: cancelled, saying why', back.status === 200 && back.body.status === 'cancelled' && back.body.outcome.stopped.reason === 'Replaced by a newer version', back.body)
+  check('...a second time: 409', (await call(base + '/cases/' + cid + '/withdraw', 'POST', { reason: 'again' }, OWNER)).status === 409)
+  const theirs = await call(base + '/cases', 'POST', { subjectType: 'complaint', subjectId: 'w2', flowKey: 'cms-8d' }, OWNER)
+  check('the company\'s admin may withdraw anyone\'s', (await call(base + '/cases/' + theirs.body.case.id + '/withdraw', 'POST', { reason: 'On hold' }, A_ADMIN)).body.status === 'cancelled')
+  check('GET /cases/:id carries the outcome', (await call(base + '/cases/' + cid, 'GET', null, OWNER)).body.outcome.stopped.withdrawn === true)
+
   console.log('\nreset to default')
   const reset = await call(base + '/flows/cms-8d/reset', 'POST', {}, A_ADMIN)
   check('POST /flows/:key/reset goes back to the default', reset.status === 200 && reset.body.scope === 'default', reset.body)
