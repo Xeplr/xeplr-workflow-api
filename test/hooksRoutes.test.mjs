@@ -78,6 +78,33 @@ try {
   const failedRun = await settled(r.body.dataArray[0].runId)
   check('a run whose step fails still started (202) and is failed', r.status === 202 && failedRun.status === 'failed')
 
+  console.log('\nthe ids an address carries: mtId1–mtId4, from the path or the query')
+  const mtOf = async (res) => (await settled(res.body.dataArray[0].runId)).triggerData.mt
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  r = await post('/public/hooks/' + hookId + '/acme/store-7', { order: 8 }, { 'x-hook-secret': 'pw' })
+  let mt = r.status === 202 && await mtOf(r)
+  check('the path\'s parts after the id are mtId1, mtId2…', same(mt, { mtId1: 'acme', mtId2: 'store-7' }), [r, mt])
+  r = await post('/public/hooks/' + hookId + '?mtId1=acme&mtId3=eu&other=x', { order: 8 }, { 'x-hook-secret': 'pw' })
+  mt = r.status === 202 && await mtOf(r)
+  check('the query\'s mtId1…mtId4; other names left alone', same(mt, { mtId1: 'acme', mtId3: 'eu' }), [r, mt])
+  r = await post('/public/hooks/' + hookId + '/acme?mtId2=store-9', { order: 8 }, { 'x-hook-secret': 'pw' })
+  mt = r.status === 202 && await mtOf(r)
+  check('both together', same(mt, { mtId1: 'acme', mtId2: 'store-9' }), [r, mt])
+  r = await post('/public/hooks/' + hookId + '/acme?mtId1=acme', { order: 8 }, { 'x-hook-secret': 'pw' })
+  check('the same value both ways is one', r.status === 202 && same(await mtOf(r), { mtId1: 'acme' }), r)
+  r = await post('/public/hooks/' + hookId + '/acme?mtId1=other', { order: 8 }, { 'x-hook-secret': 'pw' })
+  check('two values for one id: 400', r.status === 400 && r.body.code === 'HOOK_MT' && /mtId1 is in the address twice/.test(r.body.message), r)
+  r = await post('/public/hooks/' + hookId + '?mtId1=a&mtId1=b', { order: 8 }, { 'x-hook-secret': 'pw' })
+  check('an id given twice in the query: 400', r.status === 400 && /more than once/.test(r.body.message), r)
+  r = await post('/public/hooks/' + hookId + '/a/b/c/d/e', { order: 8 }, { 'x-hook-secret': 'pw' })
+  check('more than four parts: 404', r.status === 404, r)
+  r = await post('/public/hooks/' + hookId + '/a%20b', { order: 8 }, { 'x-hook-secret': 'pw' })
+  check('a value the engine does not allow: 400, said', r.status === 400 && r.body.code === 'HOOK_MT' && /mtId1 may hold/.test(r.body.message), r)
+  r = await post('/public/hooks/' + hookId + '/acme', { order: 8 })
+  check('the caller is still checked: no secret, 403', r.status === 403, r)
+  // Rows made here are not part of the runs list below.
+  await Run.query().delete().whereRaw("\"triggerData\"->'body'->>'order' = '8'")
+
 
   console.log('\nrunsList: the runs as a screen\'s rows')
   const fns = runsList({ workflowKey: 'say', list: 'sayCalls', again: 'sayAgain', timeZone: 'Asia/Kolkata',
