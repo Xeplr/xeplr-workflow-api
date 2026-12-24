@@ -99,6 +99,22 @@ try {
   check('Try reads through it too, echoing no login', t.status === 'success' && t.input.connection === undefined, t)
   const gone = await call(base + '/workflows/' + wfId + '/steps/preview', 'POST', { actionName: 'db-fetch', stepKey: 'read', values: Object.assign({}, fetchValues, { connectionInfoId: 'deleted-one' }) })
   check('a connection that no longer resolves: refused in words', gone.status === 400 && /deleted-one|connection/i.test(gone.body.message), gone.body)
+
+  // NOBODY WAITING: the person leaves while a slow preview runs. The preview's
+  // query is cancelled IN POSTGRES (gone from pg_stat_activity), not left
+  // running for nobody. db-fetch reads through a cursor, so Postgres shows it
+  // as FETCH, sleeping in pg_sleep.
+  const watcher = require('knex')({ client: 'pg', connection: { ...PG, database: WF_DB } })
+  const sleeping = async () => Number((await watcher.raw("SELECT count(*)::int AS n FROM pg_stat_activity WHERE state = 'active' AND wait_event = 'PgSleep' AND query LIKE 'FETCH%' AND datname = ?", [WF_DB])).rows[0].n) > 0
+  const until = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)) } return false }
+  const leave = new AbortController()
+  const slow = fetch(base + '/workflows/' + wfId + '/steps/preview', { method: 'POST', headers: HEADERS, signal: leave.signal,
+    body: JSON.stringify({ actionName: 'db-fetch', stepKey: 'read', values: { connectionInfoId: 'saved-pg', mode: 'query', sql: 'SELECT pg_sleep(30)', streaming_mode: false } }) }).catch(() => null)
+  check('a slow preview\'s query runs in Postgres', await until(sleeping, 5000))
+  leave.abort()
+  await slow
+  check('...and leaving stops it there, not after 30 s', await until(async () => !(await sleeping()), 3000))
+  await watcher.destroy()
   engine.runner.setConnectionResolver(null)
 
   const none = await call(base + '/workflows/' + wfId + '/steps/preview', 'POST', { values: {} })

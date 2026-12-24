@@ -42,7 +42,7 @@
     "dotenv": "^17.4.2"
   },
   "peerDependencies": {
-    "@xeplr/actions": "^2.2.0",
+    "@xeplr/actions": "^2.30.0",
     "@xeplr/auth": "^1.0.0",
     "@xeplr/base-apis": "^3.3.0",
     "@xeplr/db": "^1.0.0",
