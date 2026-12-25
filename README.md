@@ -87,7 +87,8 @@ var { router } = await registerWorkflow({
   mtMembershipGate: hostGate,
   authMiddleware: require('@xeplr/auth').authMiddleware,
   startJob: (jobId, body) => jobs.trigger(jobId, body),
-  keepSchedule: jobs.keepSchedule                 // schedules and due work run as jobs
+  keepSchedule: jobs.keepSchedule,                // schedules and due work run as jobs
+  finishJob: jobs.finishHandedOff                 // a run tells its job how it ended (jobs 3.7+)
 });
 routes['/workflow'] = router;   // into createApp's route map, not app.use() afterwards
 ```
@@ -208,7 +209,7 @@ The engine (runner, flows facade, action catalog, models, workflow's own migrati
 `applicationId`, `mountPath`, `port`, `appName` (default `xeplr_workflow_api`),
 `mtMembershipGate`, `authMiddleware`, `middleware`, `log`, `auth`, `migrations`,
 and everything `startEngine` takes — `startJob`, `keepSchedule` (`jobs.keepSchedule`:
-the engine's clock), `onTask`, `resolveAssignees` (who a case step's rule names — owner, role at a plant, the record's team), `deliverNotice` (send one notice; every message is a row the sweep retries until sent — engine 5.3), `resolveConnection`, `lease`.
+the engine's clock), `finishJob` (`jobs.finishHandedOff`, jobs 3.7+: a run tells the job that started it how it ended — a schedule "since the last successful run" counts its period only when the run succeeds, and is refused on save without it; engine 5.13), `onTask`, `resolveAssignees` (who a case step's rule names — owner, role at a plant, the record's team), `deliverNotice` (send one notice; every message is a row the sweep retries until sent — engine 5.3), `resolveConnection`, `lease`.
 Pass `db.mts` only when nothing else in the process has called `registerMTs()`
 (it is process-global).
 

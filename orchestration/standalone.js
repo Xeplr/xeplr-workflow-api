@@ -118,6 +118,9 @@ async function start() {
     // How a step starts a job, and how a schedule becomes one (above).
     startJob: function(jobId, body) { return jobs.trigger(jobId, body, { triggerType: 'workflow' }); },
     keepSchedule: jobs.keepSchedule,
+    // A run tells the job that started it how it ended (a schedule "since the
+    // last successful run" counts its period only on success).
+    finishJob: jobs.finishHandedOff,
     port: process.env.WORKFLOW_PORT,
     mountPath: '/', // preserves today's URLs — no /workflow prefix standalone
     appName: 'xeplr_workflow_api',
